@@ -1,6 +1,6 @@
 # The `.marc` format — specification
 
-**Format version: `1.1.0`** · Status: stable · License: [CC BY 4.0](LICENSE-SPEC)
+**Format version: `1.2.0`** · Status: stable · License: [CC BY 4.0](LICENSE-SPEC)
 
 `.marc` is the portable file format of [MARC](README.md): a complete Markdown wiki (pages, images, attachments and a small manifest) in a single file. It is an **open format**: anyone can read, create and modify `.marc` files with their own tools, without MARC. Every MARC edition (EN, E and M) follows this same specification, so a `.marc` created in one opens in the others.
 
@@ -55,7 +55,7 @@ A UTF-8 JSON object:
 
 | Field | Type | Rule |
 |---|---|---|
-| `version_formato` | string (`"1.1.0"`) | Version of this specification. A reader accepts any `1.x.x` and rejects any other major version |
+| `version_formato` | string (`"1.2.0"`) | Version of this specification. A reader accepts any `1.x.x` and rejects any other major version |
 | `nombre_proyecto` | string, not empty | Name of the wiki |
 | `tipo_origen` | `"git"` or `"local"` | Where the content came from |
 | `repositorio_url` | string or `null` | Required with `git` (without user or password); `null` with `local` |
@@ -67,7 +67,7 @@ Example, **local** origin:
 
 ```json
 {
-  "version_formato": "1.1.0",
+  "version_formato": "1.2.0",
   "nombre_proyecto": "My wiki",
   "tipo_origen": "local",
   "repositorio_url": null,
@@ -81,7 +81,7 @@ Example, **git** origin:
 
 ```json
 {
-  "version_formato": "1.1.0",
+  "version_formato": "1.2.0",
   "nombre_proyecto": "MARC-DOC",
   "tipo_origen": "git",
   "repositorio_url": "https://github.com/Anton-Bazh/MARC-DOC.git",
@@ -130,7 +130,7 @@ Recommendation: extract into a temporary folder and rename it at the end, so a h
 
 `version_formato` follows **major.minor.patch**:
 
-- **Minor and patch:** compatible changes (new optional fields, clarifications, and the `.marc-notas/` writer exception in 1.1.0). A `1.x` reader accepts them.
+- **Minor and patch:** compatible changes (new optional fields, clarifications, the `.marc-notas/` writer exception in 1.1.0, and the optional signature and encryption layers of §9 and §10 in 1.2.0). A `1.x` reader accepts them.
 - **Major:** incompatible changes. A reader must reject, with a clear message, a package of another major version.
 
 The format version is **independent** of the version of the MARC editions.
@@ -155,7 +155,7 @@ if [[ -d .marc-notas && ! -L .marc-notas ]]; then
   done
 fi
 jq -n --arg n "$(basename "$SRC")" --arg f "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  '{version_formato:"1.1.0", nombre_proyecto:$n, tipo_origen:"local",
+  '{version_formato:"1.2.0", nombre_proyecto:$n, tipo_origen:"local",
     repositorio_url:null, rama:null, ultimo_commit:null, fecha_empaquetado:$f}' > "$TMP/manifest.json"
 cd "$TMP" && rm -f "$OUT" && zip -q -X "$OUT" manifest.json && zip -q -X -r "$OUT" content assets
 rm -rf "$TMP"
@@ -191,9 +191,54 @@ This section describes how MARC uses the format; it adds no rules.
 | History | Git history is **not** stored inside the package (it would include other people's e-mail addresses and grow large); it comes from the link |
 | MARC EN | The lightweight edition opens `git`-origin packages as read-only |
 
+## 9. Signed packages
+
+A `.marc` may carry an **Ed25519 signature** (RFC 8032) that proves which key produced it and that no byte changed since. The signature lives in the **ZIP comment** of the end-of-central-directory record, which ZIP readers ignore, so a signed package is still a valid `1.x` package and a reader without signature support opens it unchanged.
+
+The comment is exactly 218 ASCII bytes:
+
+```text
+MARC-SIGNATURE-1 ed25519 <public key: 64 lowercase hex digits> <signature: 128 lowercase hex digits>
+```
+
+The signed message is the 18 bytes `marc-signature-v1` followed by a zero byte, then the 32-byte **BLAKE3** hash of every byte of the file that precedes the comment, including the comment-length field of the end-of-central-directory record. To sign, a writer takes an unsigned package (empty comment), sets the comment length to 218, hashes the file, signs and appends the comment.
+
+A reader that verifies signatures:
+
+- treats a package with an empty comment as **unsigned**;
+- must reject a package whose comment is not empty and is not a signature that verifies (any other comment, a malformed one, or a signature that does not match), so that changing any byte of a signed package makes it fail;
+- should use strict verification (reject non-canonical encodings and small-order keys).
+
+A signature proves which key signed; whether that key is trusted is the receiver's decision. Removing the comment and resetting its length yields a valid unsigned package, which readers must present as unsigned.
+
+## 10. Encrypted packages
+
+An encrypted `.marc` is an **[age v1](https://age-encryption.org/v1) file** whose plaintext is a complete `.marc` (signed or not). It is recognized by its first line, `age-encryption.org/v1`. Nothing about the wiki is visible without the key: only the age header, which lists the recipient stanzas. A `1.x` reader without encryption support rejects it as "not a ZIP archive".
+
+Two exclusive modes exist:
+
+| Mode | Header | Opens with |
+|---|---|---|
+| Recipients | Standard age recipient stanzas. MARC writes post-quantum `mlkem768x25519` recipients (`age1pq1…`) and reads classic `X25519` too | The matching age identity; also the `age` tool (1.3 or later) |
+| Password | A single `marc-argon2id` stanza | The password |
+
+The `marc-argon2id` stanza is:
+
+```text
+-> marc-argon2id <salt: 32 lowercase hex digits> <memory in KiB> <passes> <lanes>
+<base64 body, as for any age stanza>
+```
+
+Its body is the 16-byte age file key encrypted with **XChaCha20-Poly1305** under a 32-byte key derived with **Argon2id** (version 0x13) from the password, normalized to Unicode NFC and encoded in UTF-8, the 16-byte random salt and the stanza's parameters. The nonce is 24 zero bytes, which is safe because the salt, and so the key, is new for every file. Writers use 65 536 KiB, 3 passes and 1 lane. Readers must refuse more than 1 048 576 KiB, 16 passes or 8 lanes before deriving anything.
+
+As with age's own `scrypt` stanza, a `marc-argon2id` stanza must be the only stanza of the header (age's random `*-grease` stanzas aside): a reader must reject a header that mixes it with any other recipient.
+
+Readers should authenticate the whole payload before extracting and must never write the plaintext to disk outside the extracted wiki. Exports produced from an opened package (PDF, Word) are not encrypted.
+
 ## Changes
 
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-10-06 | First stable version |
 | 1.1.0 | 2026-12-18 | Include `.marc-notas/` under `assets/` when writing packages |
+| 1.2.0 | 2026-12-18 | Optional Ed25519 signature in the ZIP comment (§9) and age encryption by recipients or password (§10) |

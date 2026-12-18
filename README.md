@@ -6,7 +6,7 @@ MARC is a reader and editor for technical documentation written in Markdown (Obs
 
 | | |
 |---|---|
-| [`SPEC.md`](SPEC.md) | **`.marc` format 1.1.0** — a whole wiki in one portable file (ZIP + manifest) |
+| [`SPEC.md`](SPEC.md) | **`.marc` format 1.2.0** — a whole wiki in one portable file (ZIP + manifest) |
 | [`MARCEXT.md`](MARCEXT.md) | `.marcext` extensions — planned, not specified yet |
 | [`reference/`](reference/) | Version 1.0 reference implementation in Python (standard library only): validate, inspect, extract and create `.marc` files |
 | [Issues](../../issues) | Questions, bugs in the specification and proposals |
