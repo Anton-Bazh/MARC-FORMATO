@@ -1,6 +1,6 @@
 # The `.marc` format — specification
 
-**Format version: `1.0.0`** · Status: stable · License: [CC BY 4.0](LICENSE-SPEC)
+**Format version: `1.1.0`** · Status: stable · License: [CC BY 4.0](LICENSE-SPEC)
 
 `.marc` is the portable file format of [MARC](README.md): a complete Markdown wiki (pages, images, attachments and a small manifest) in a single file. It is an **open format**: anyone can read, create and modify `.marc` files with their own tools, without MARC. Every MARC edition (EN, E and M) follows this same specification, so a `.marc` created in one opens in the others.
 
@@ -55,7 +55,7 @@ A UTF-8 JSON object:
 
 | Field | Type | Rule |
 |---|---|---|
-| `version_formato` | string (`"1.0.0"`) | Version of this specification. A reader accepts any `1.x.x` and rejects any other major version |
+| `version_formato` | string (`"1.1.0"`) | Version of this specification. A reader accepts any `1.x.x` and rejects any other major version |
 | `nombre_proyecto` | string, not empty | Name of the wiki |
 | `tipo_origen` | `"git"` or `"local"` | Where the content came from |
 | `repositorio_url` | string or `null` | Required with `git` (without user or password); `null` with `local` |
@@ -67,7 +67,7 @@ Example, **local** origin:
 
 ```json
 {
-  "version_formato": "1.0.0",
+  "version_formato": "1.1.0",
   "nombre_proyecto": "My wiki",
   "tipo_origen": "local",
   "repositorio_url": null,
@@ -81,7 +81,7 @@ Example, **git** origin:
 
 ```json
 {
-  "version_formato": "1.0.0",
+  "version_formato": "1.1.0",
   "nombre_proyecto": "MARC-DOC",
   "tipo_origen": "git",
   "repositorio_url": "https://github.com/Anton-Bazh/MARC-DOC.git",
@@ -101,11 +101,15 @@ Example, **git** origin:
 | Order | `manifest.json` must be the **first** entry of the ZIP |
 | Markdown | `.md` and `.markdown` files go in `content/`; everything else in `assets/`, with the same relative path |
 | Paths | Relative, with `/` as separator, without `..` or absolute paths |
-| Always excluded | **Hidden** files and folders (starting with `.`: `.git`, `.obsidian`, `.env`…, which may hold credentials), **symbolic links** and **other `.marc` files** |
+| Always excluded | **Hidden** files and folders (starting with `.`: `.git`, `.obsidian`, `.env`…, which may hold credentials), except `.marc-notas/` as described below; **symbolic links** and **other `.marc` files** |
 | Compression | DEFLATE for everything **except** already-compressed formats, which are stored without recompression (method *stored*) so their bytes stay identical: `png jpg jpeg gif webp avif heic jxl pdf zip gz xz bz2 7z zst mp4 mov webm mkv mp3 ogg opus m4a flac woff woff2 docx xlsx pptx odt ods odp` |
 
 > [!NOTE]
 > *Stored* compression is a recommendation. A reader must accept any standard ZIP method; storing the formats above only avoids spending time without saving space.
+
+### Team notes
+
+The hidden `.marc-notas/` directory at the wiki root is the only exception to the hidden-file exclusion. Writers include its files under `assets/.marc-notas/`, preserving their relative paths. Readers overlay those entries back into `.marc-notas/` when opening the package. Other hidden files and directories remain excluded.
 
 ## 5. Rules for reading a `.marc`
 
@@ -126,7 +130,7 @@ Recommendation: extract into a temporary folder and rename it at the end, so a h
 
 `version_formato` follows **major.minor.patch**:
 
-- **Minor and patch:** compatible changes (new optional fields, clarifications). A `1.x` reader accepts them.
+- **Minor and patch:** compatible changes (new optional fields, clarifications, and the `.marc-notas/` writer exception in 1.1.0). A `1.x` reader accepts them.
 - **Major:** incompatible changes. A reader must reject, with a clear message, a package of another major version.
 
 The format version is **independent** of the version of the MARC editions.
@@ -140,19 +144,24 @@ From your wiki folder, with `zip` and `jq` installed:
 ```bash
 SRC="$PWD"; OUT="$HOME/my-wiki.marc"; TMP=$(mktemp -d)
 mkdir -p "$TMP/content" "$TMP/assets"
-# Markdown to content/, everything else to assets/ (no hidden files, no symbolic links)
-find . -type f ! -path '*/.*' ! -name '*.marc' | while read -r f; do
-  case "$f" in *.md|*.markdown) d="content" ;; *) d="assets" ;; esac
+# Markdown to content/, everything else to assets/ (excluding hidden files except .marc-notas/, and symbolic links)
+find . -type f ! -path '*/.*' ! -iname '*.marc' -print0 | while IFS= read -r -d '' f; do
+  case "${f,,}" in *.md|*.markdown) d="content" ;; *) d="assets" ;; esac
   mkdir -p "$TMP/$d/$(dirname "$f")" && cp "$f" "$TMP/$d/$f"
 done
+if [[ -d .marc-notas && ! -L .marc-notas ]]; then
+  find .marc-notas -type f ! -path '*/.*' ! -iname '*.marc' -print0 | while IFS= read -r -d '' f; do
+    mkdir -p "$TMP/assets/$(dirname "$f")" && cp "$f" "$TMP/assets/$f"
+  done
+fi
 jq -n --arg n "$(basename "$SRC")" --arg f "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  '{version_formato:"1.0.0", nombre_proyecto:$n, tipo_origen:"local",
+  '{version_formato:"1.1.0", nombre_proyecto:$n, tipo_origen:"local",
     repositorio_url:null, rama:null, ultimo_commit:null, fecha_empaquetado:$f}' > "$TMP/manifest.json"
 cd "$TMP" && rm -f "$OUT" && zip -q -X "$OUT" manifest.json && zip -q -X -r "$OUT" content assets
 rm -rf "$TMP"
 ```
 
-Or use the reference implementation: `python3 reference/marc.py pack my-folder my-wiki.marc`.
+The version 1.0 reference writer omits team notes. Its reader can extract them. To create a version 1.0 package, use `python3 reference/marc.py pack my-folder my-wiki.marc`.
 
 ### Read a `.marc` from a program (Python)
 
@@ -187,3 +196,4 @@ This section describes how MARC uses the format; it adds no rules.
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-10-06 | First stable version |
+| 1.1.0 | 2026-12-18 | Include `.marc-notas/` under `assets/` when writing packages |
